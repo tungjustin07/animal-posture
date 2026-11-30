@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Posture Animal</title>
+<style>
+  body { margin:0; padding:20px; background:#111; color:#fff; font-family:-apple-system,sans-serif; text-align:center; }
+  #wrap { position:relative; display:inline-block; max-width:100%; }
+  img, canvas { max-width:100%; display:block; }
+  canvas { position:absolute; left:0; top:0; width:100%; height:100%; }
+  #animal { font-size:90px; margin-top:10px; }
+  #label { font-size:28px; }
+  #line { font-size:18px; margin-top:6px; font-style:italic; opacity:.85; }
+  #tip { font-size:18px; margin-top:8px; }
+  #stats { font-size:15px; opacity:.6; margin-top:8px; }
+  .good { color:#5fdc7a; } .ok { color:#ffc94d; } .bad { color:#ff6b6b; }
+  label.btn { display:inline-block; font-size:22px; padding:14px 32px; margin:16px; border-radius:12px; background:#fff; color:#111; }
+  input { display:none; }
+  #zoo { margin:36px auto 0; max-width:640px; text-align:left; }
+  #zoo h2 { font-size:20px; text-align:center; margin-bottom:12px; }
+  .grp { background:#1c1c1c; border-radius:12px; padding:10px 14px; margin-bottom:10px; }
+  .grp.on { outline:2px solid #fff; }
+  .grp b { display:block; font-size:16px; margin-bottom:6px; }
+  .grp span { display:inline-block; font-size:15px; margin:3px 8px 3px 0; opacity:.75; }
+  .grp span.on { opacity:1; background:#444; border-radius:8px; padding:2px 6px; }
+</style>
+</head>
+<body>
+<label class="btn">📸 Take a photo
+  <input id="photo" type="file" accept="image/*" capture="user">
+</label>
+<div id="label">Stand side-on, ear to hip in frame</div>
+<div id="wrap"><img id="img"><canvas id="canvas"></canvas></div>
+<div id="animal"></div>
+<div id="line"></div>
+<div id="tip"></div>
+<div id="stats"></div>
+<div id="zoo"><h2>The whole zoo</h2></div>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver, DrawingUtils } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+// Each posture has several animals; one is picked at random each time.
+const POSTURES = {
+  excellent: { title: "Excellent posture", grade: "good",
+    verdict: "Standing tall and stacked. Excellent!",
+    tip: "Keep doing exactly that.",
+    animals: [["🦚","Peacock","Proud and tall."],["🦢","Swan","Long, elegant and upright."],
+              ["🐎","Horse","Head high, back strong."],["🐧","Penguin","Perfectly vertical."]] },
+  good: { title: "Good posture", grade: "good",
+    verdict: "Poised and balanced. Nice.",
+    tip: "Tiny tweaks only: relax your shoulders and breathe.",
+    animals: [["🐈","Cat","Calm and poised."],["🦊","Fox","Alert and balanced."],
+              ["🦌","Deer","Light on your feet."],["🐇","Rabbit","Ears up, all good."]] },
+  reach: { title: "Neck reaching forward a bit", grade: "ok",
+    verdict: "Neck is reaching forward a little.",
+    tip: "Pull your chin straight back, like making a double chin.",
+    animals: [["🦒","Giraffe","Craning for the high leaves."],["🦙","Llama","Curious neck stretch."],
+              ["🪿","Goose","Neck out, on the lookout."],["🦆","Duck","Leading with the beak."]] },
+  forward: { title: "Head well forward", grade: "bad",
+    verdict: "Head is poking well forward.",
+    tip: "Bring your ears back over your shoulders. Raise your screen to eye level.",
+    animals: [["🐢","Tortoise","Head out of the shell."],["🐔","Chicken","Head-first strut."],
+              ["🦎","Lizard","Nose to the screen."],["🐦","Pigeon","Classic pigeon poke."]] },
+  rounded: { title: "Head forward + rounded shoulders", grade: "bad",
+    verdict: "Head forward and shoulders rounded.",
+    tip: "Squeeze your shoulder blades together, then tuck your chin.",
+    animals: [["🦍","Gorilla","Knuckle-walker hunch."],["🦧","Orangutan","Long arms, round back."],
+              ["🦬","Bison","Big hump up front."],["🐫","Camel","Two humps of slouch."]] },
+  hunched: { title: "Hunched over", grade: "bad",
+    verdict: "You're hunched over.",
+    tip: "Sit back in your seat and lift your chest towards the ceiling.",
+    animals: [["🦐","Shrimp","Curled right up."],["🦔","Hedgehog","Rolling into a ball."],
+              ["🐛","Caterpillar","Arched like an inchworm."],["🦞","Lobster","Tail tucked under."]] },
+  lounging: { title: "Leaning way back", grade: "ok",
+    verdict: "Leaning way back, slumped into it.",
+    tip: "Scoot your hips back and sit up on your sit-bones.",
+    animals: [["🦥","Sloth","Maximum recline."],["🦦","Otter","Floating on your back."],
+              ["🐨","Koala","Snoozing in the branches."],["🦛","Hippo","Lounging in the mud."]] },
+  shrugged: { title: "Shoulders up by your ears", grade: "ok",
+    verdict: "Shoulders are up by your ears. Where's your neck?",
+    tip: "Drop your shoulders down and away from your ears.",
+    animals: [["🦉","Owl","No neck to be seen."],["🐹","Hamster","Cheeks meet shoulders."],
+              ["🐸","Frog","All head, no neck."],["🐡","Pufferfish","Puffed up and tense."]] },
+  chinUp: { title: "Chin pointing up", grade: "ok",
+    verdict: "Chin is pointing up.",
+    tip: "Level your gaze and lengthen the back of your neck.",
+    animals: [["🦭","Seal","Balancing a ball on your nose."],["🐺","Wolf","Howling at the moon."],
+              ["🐓","Rooster","Crowing at sunrise."],["🐬","Dolphin","Nose to the sky."]] },
+  headDown: { title: "Head tipped down", grade: "ok",
+    verdict: "Head is tipped down, looking at the floor.",
+    tip: "Lift your screen or book up instead of dropping your head.",
+    animals: [["🐌","Snail","Eyes on the ground."],["🐂","Bull","Head down, ready to charge."],
+              ["🐐","Goat","Grazing mode."],["🐑","Sheep","Nibbling the grass."]] },
+  sideLean: { title: "Leaning to one side", grade: "ok",
+    verdict: "Leaning to one side.",
+    tip: "Even out your weight on both hips or feet.",
+    animals: [["🦩","Flamingo","Standing on one leg."],["🦜","Parrot","Head cocked sideways."],
+              ["🦀","Crab","Scuttling sideways."],["🐕","Dog","Confused head tilt."]] },
+};
+
+const img = document.getElementById("img");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const $ = id => document.getElementById(id);
+
+// Build the catalog
+$("zoo").innerHTML += Object.entries(POSTURES).map(([k, p]) =>
+  `<div class="grp" id="g-${k}"><b class="${p.grade}">${p.title}</b>` +
+  p.animals.map((a, i) => `<span id="a-${k}-${i}">${a[0]} ${a[1]}</span>`).join("") +
+  `</div>`).join("");
+
+let landmarker;
+async function getLandmarker() {
+  if (landmarker) return landmarker;
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath:
+      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task" },
+    runningMode: "IMAGE", numPoses: 1,
+  });
+  return landmarker;
+}
+
+const deg = r => r * 180 / Math.PI;
+
+function classify(lm, w, h) {
+  // work in pixels so angles aren't stretched by the photo's shape
+  const P = i => ({ x: lm[i].x * w, y: lm[i].y * h });
+  const left  = lm[7].visibility + lm[11].visibility + lm[23].visibility;
+  const right = lm[8].visibility + lm[12].visibility + lm[24].visibility;
+  const L = left > right;
+  const ear = P(L ? 7 : 8), sh = P(L ? 11 : 12), hip = P(L ? 23 : 24), nose = P(0);
+
+  const face = Math.sign(nose.x - ear.x) || 1;     // which way they're facing
+
+  // signed angles from vertical: positive = leaning forward
+  const neck = deg(Math.atan2((ear.x - sh.x) * face, sh.y - ear.y));
+  const back = deg(Math.atan2((sh.x - hip.x) * face, hip.y - sh.y));
+
+  const torso = Math.hypot(sh.x - hip.x, sh.y - hip.y) || 1;
+  const neckLen = (sh.y - ear.y) / torso;           // small = shoulders shrugged
+  const chin = (ear.y - nose.y) / torso;            // + chin up, - head down
+
+  const s1 = P(11), s2 = P(12);
+  const shWidth = Math.hypot(s1.x - s2.x, s1.y - s2.y);
+  let tilt = 0;
+  if (shWidth > torso * 0.25) {                     // only when both shoulders are visible
+    const t = Math.abs(deg(Math.atan2(s1.y - s2.y, s1.x - s2.x)));
+    tilt = Math.min(t, 180 - t);
+  }
+
+  let key;
+  if (tilt > 8)                          key = "sideLean";
+  else if (neck > 25 && back > 12)       key = "rounded";
+  else if (back > 22)                    key = "hunched";
+  else if (neck > 28)                    key = "forward";
+  else if (back < -15)                   key = "lounging";
+  else if (neckLen < 0.18)               key = "shrugged";
+  else if (chin > 0.12)                  key = "chinUp";
+  else if (chin < -0.14)                 key = "headDown";
+  else if (neck > 16)                    key = "reach";
+  else if (neck < 10 && Math.abs(back) < 6) key = "excellent";
+  else                                   key = "good";
+
+  return { key, neck, back, tilt };
+}
+
+let lastPick = "";
+$("photo").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  $("label").textContent = "Analysing…"; $("label").className = "";
+  ["animal","line","tip","stats"].forEach(id => $(id).textContent = "");
+  document.querySelectorAll(".on").forEach(el => el.classList.remove("on"));
+  img.src = URL.createObjectURL(file);
+  await img.decode();
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const res = (await getLandmarker()).detect(img);
+  e.target.value = "";
+  if (!res.landmarks.length) {
+    $("label").textContent = "Couldn't find you. Try again with your whole upper body in frame.";
+    return;
+  }
+  const lm = res.landmarks[0];
+  new DrawingUtils(ctx).drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: "#0f0", lineWidth: 4 });
+  const r = classify(lm, canvas.width, canvas.height);
+  const p = POSTURES[r.key];
+
+  // random animal from this posture, avoiding an immediate repeat
+  let i;
+  do { i = Math.floor(Math.random() * p.animals.length); }
+  while (p.animals.length > 1 && `${r.key}-${i}` === lastPick);
+  lastPick = `${r.key}-${i}`;
+  const [emoji, name, line] = p.animals[i];
+
+  $("animal").textContent = emoji;
+  $("label").textContent = `${name}: ${p.verdict}`;
+  $("label").className = p.grade;
+  $("line").textContent = line;
+  $("tip").textContent = "Tip: " + p.tip;
+  $("stats").textContent =
+    `Neck ${r.neck.toFixed(0)}° · Back ${r.back.toFixed(0)}° · Side lean ${r.tilt.toFixed(0)}°`;
+  $("g-" + r.key).classList.add("on");
+  $(`a-${r.key}-${i}`).classList.add("on");
+};
+</script>
+</body>
+</html>
